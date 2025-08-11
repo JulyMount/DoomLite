@@ -1,0 +1,551 @@
+<!DOCTYPE html>
+<html lang="pt-br">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Doom Lite</title>
+    <link rel="icon" href="https://64.media.tumblr.com/a291decf3d3b0dc735ffb1f8c8e8654e/tumblr_otng49owg31szcxzqo2_640.jpg">
+    <link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.7.77/Tone.js"></script>
+    <style>
+        body {
+            font-family: 'VT323', monospace;
+            background-color: #1a1a1a;
+            color: #e0e0e0;
+            overflow: hidden;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+            margin: 0;
+        }
+        .game-container {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            gap: 1rem;
+        }
+        canvas {
+            background-color: #000;
+            border: 4px solid #4a4a4a;
+            box-shadow: 0 0 20px #000;
+            border-radius: 8px;
+            cursor: pointer;
+        }
+        #start-screen {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: calc(100% - 70px); /* Ajusta para não cobrir os controles */
+            background-color: rgba(0,0,0,0.8);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            font-size: 3rem;
+            color: #fff;
+            text-shadow: 3px 3px #ff4136;
+            z-index: 10;
+        }
+        #ammo-hud {
+            position: absolute;
+            bottom: 80px;
+            left: 20px;
+            font-size: 2.5rem;
+            color: #ffc400;
+            text-shadow: 2px 2px #000;
+            pointer-events: none;
+        }
+        #health-hud {
+            position: absolute;
+            bottom: 65px;
+            left: 50%;
+            transform: translateX(-50%);
+            font-size: 4rem;
+            pointer-events: none;
+            text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+        #kills-hud {
+            position: absolute;
+            bottom: 80px;
+            right: 20px;
+            font-size: 2.5rem;
+            color: #ff4136;
+            text-shadow: 2px 2px #000;
+            pointer-events: none;
+        }
+        #mute-btn {
+            position: absolute;
+            top: 15px;
+            right: 15px;
+            font-size: 2.5rem;
+            cursor: pointer;
+            z-index: 5;
+        }
+        .controls {
+            background-color: #2a2a2a;
+            padding: 1rem 1.5rem;
+            border-radius: 8px;
+            border: 2px solid #4a4a4a;
+            text-align: center;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+        }
+        .controls h2 {
+            font-size: 1.5rem;
+            margin-top: 0;
+            margin-bottom: 0.5rem;
+            color: #ff4136;
+        }
+        .controls p {
+            margin: 0.25rem 0;
+            font-size: 1.2rem;
+        }
+        .controls span {
+            background-color: #4a4a4a;
+            padding: 2px 6px;
+            border-radius: 4px;
+            color: #fff;
+        }
+        button {
+            font-family: 'VT323', monospace;
+            font-size: 1.5rem;
+            background-color: #ff4136;
+            color: #fff;
+            border: 2px solid #ff851b;
+            padding: 0.5rem 1.5rem;
+            border-radius: 8px;
+            cursor: pointer;
+            transition: all 0.2s ease;
+            text-shadow: 2px 2px #000;
+        }
+        button:hover {
+            background-color: #ff6347;
+            transform: translateY(-2px);
+        }
+        button:active {
+            transform: translateY(1px);
+        }
+    </style>
+</head>
+<body class="bg-gray-900 flex items-center justify-center h-screen">
+
+    <div class="game-container">
+        <div id="start-screen">CLIQUE PARA INICIAR</div>
+        <div id="mute-btn">🔊</div>
+        <canvas id="gameCanvas"></canvas>
+        <div id="ammo-hud">AMMO: 10</div>
+        <div id="health-hud">😁</div>
+        <div id="kills-hud">KILLS: 0</div>
+        <div class="flex space-x-4 items-center">
+            <button id="generateMapBtn">Gerar Novo Mapa</button>
+            <div class="controls">
+                <h2>Controles</h2>
+                <p><span>W/S/A/D/Q/E</span>: Mover | <span>ESPAÇO</span>: Atirar</p>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- Configurações Iniciais ---
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const ammoHud = document.getElementById('ammo-hud');
+        const healthHud = document.getElementById('health-hud');
+        const killsHud = document.getElementById('kills-hud');
+        const startScreen = document.getElementById('start-screen');
+        const muteBtn = document.getElementById('mute-btn');
+
+        const SCREEN_WIDTH = 640;
+        const SCREEN_HEIGHT = 400;
+        canvas.width = SCREEN_WIDTH;
+        canvas.height = SCREEN_HEIGHT;
+
+        const MAP_SIZE = 64;
+        const MIN_LEAF_SIZE = 12;
+        
+        let map = [], enemies = [], items = [];
+        let zBuffer = new Array(SCREEN_WIDTH);
+        let gameState = 'playing';
+        let muzzleFlash = 0;
+        let playerHitCooldown = 0;
+        let audioStarted = false;
+
+        let player = {
+            x: 0, y: 0, angle: Math.PI / 4, fov: Math.PI / 3,
+            speed: 0.05, turnSpeed: 0.04, ammo: 10, health: 100, kills: 0
+        };
+
+        const keys = { w: false, s: false, a: false, d: false, q: false, e: false, ' ': false };
+
+        // --- Efeitos Sonoros e Música ---
+        const shootSynth = new Tone.NoiseSynth({ noise: { type: 'white' }, envelope: { attack: 0.001, decay: 0.1, sustain: 0, release: 0.1 } }).toDestination();
+        const pickupSynth = new Tone.Synth({ oscillator: { type: 'square' }, envelope: { attack: 0.01, decay: 0.2, sustain: 0.1, release: 0.1 } }).toDestination();
+        const hurtSynth = new Tone.Synth({ oscillator: { type: 'sawtooth' }, envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.2 } }).toDestination();
+        const enemyDeathSynth = new Tone.NoiseSynth({ noise: { type: 'pink' }, envelope: { attack: 0.001, decay: 0.2, sustain: 0, release: 0.2 } }).toDestination();
+        enemyDeathSynth.volume.value = -10;
+        
+        const musicSynth = new Tone.FMSynth({
+            harmonicity: 3, modulationIndex: 10,
+            envelope: { attack: 0.01, decay: 2, sustain: 0.1, release: 2 },
+            modulationEnvelope: { attack: 0.01, decay: 0.5, sustain: 0.1, release: 1 }
+        }).toDestination();
+        musicSynth.volume.value = -18;
+
+        const musicLoop = new Tone.Loop(time => {
+            musicSynth.triggerAttackRelease("C2", "2n", time);
+        }, "1n").start(0);
+
+        // --- Classe para Sprites ---
+        class Sprite {
+            constructor(x, y, type) {
+                this.x = x; this.y = y;
+                this.type = type; // 'enemy', 'ammo', 'health'
+                this.speed = 0.02;
+                this.aggroRange = 8;
+                this.state = 'idle';
+                this.isAlive = true;
+            }
+
+            update() {
+                if (!this.isAlive) return;
+                const dx = player.x - this.x;
+                const dy = player.y - this.y;
+                const dist = Math.sqrt(dx * dx + dy * dy);
+
+                if (this.type === 'enemy') {
+                    if (dist < 0.5 && playerHitCooldown <= 0) {
+                        player.health = Math.max(0, player.health - 25);
+                        playerHitCooldown = 60;
+                        hurtSynth.triggerAttackRelease("C3", "8n");
+                        const angleFromEnemy = Math.atan2(dy, dx);
+                        const knockbackDist = 0.8;
+                        const kbX = player.x + Math.cos(angleFromEnemy) * knockbackDist;
+                        const kbY = player.y + Math.sin(angleFromEnemy) * knockbackDist;
+                        if (map[Math.floor(kbY) * MAP_SIZE + Math.floor(kbX)] === 0) {
+                            player.x = kbX; player.y = kbY;
+                        }
+                        return;
+                    }
+
+                    if (dist < this.aggroRange) this.state = 'chasing';
+                    else this.state = 'idle';
+
+                    if (this.state === 'chasing' && dist > 0.5) {
+                        const angleToPlayer = Math.atan2(dy, dx);
+                        const moveX = Math.cos(angleToPlayer) * this.speed;
+                        const moveY = Math.sin(angleToPlayer) * this.speed;
+                        const nextX = this.x + moveX;
+                        const nextY = this.y + moveY;
+                        if (map[Math.floor(nextY) * MAP_SIZE + Math.floor(nextX)] === 0) {
+                            this.x = nextX; this.y = nextY;
+                        }
+                    }
+                } else { // Itens
+                     if (dist < 0.6) {
+                         if (this.type === 'ammo') {
+                            player.ammo += 10;
+                            pickupSynth.triggerAttackRelease("C5", "8n");
+                         } else if (this.type === 'health') {
+                            player.health = Math.min(100, player.health + 50);
+                            pickupSynth.triggerAttackRelease("E5", "8n");
+                         }
+                         this.isAlive = false;
+                     }
+                }
+            }
+        }
+
+        // --- Geração do Mapa ---
+        class Leaf {
+            constructor(x, y, width, height) {
+                this.x = x; this.y = y; this.width = width; this.height = height;
+                this.leftChild = null; this.rightChild = null; this.room = null;
+            }
+            split() {
+                if (this.leftChild || this.rightChild) return false;
+                const splitH = Math.random() > 0.5;
+                const max = (splitH ? this.height : this.width) - MIN_LEAF_SIZE;
+                if (max <= MIN_LEAF_SIZE) return false;
+                const splitPos = Math.floor(Math.random() * (max - MIN_LEAF_SIZE) + MIN_LEAF_SIZE);
+                if (splitH) {
+                    this.leftChild = new Leaf(this.x, this.y, this.width, splitPos);
+                    this.rightChild = new Leaf(this.x, this.y + splitPos, this.width, this.height - splitPos);
+                } else {
+                    this.leftChild = new Leaf(this.x, this.y, splitPos, this.height);
+                    this.rightChild = new Leaf(this.x + splitPos, this.y, this.width - splitPos, this.height);
+                }
+                return true;
+            }
+            createRooms() {
+                if (this.leftChild || this.rightChild) {
+                    if (this.leftChild) this.leftChild.createRooms();
+                    if (this.rightChild) this.rightChild.createRooms();
+                    if (this.leftChild && this.rightChild) this.createHall(this.leftChild.getRoom(), this.rightChild.getRoom());
+                } else {
+                    const roomWidth = Math.floor(Math.random() * (this.width - 5)) + 4;
+                    const roomHeight = Math.floor(Math.random() * (this.height - 5)) + 4;
+                    const roomX = this.x + Math.floor(Math.random() * (this.width - roomWidth - 1)) + 1;
+                    const roomY = this.y + Math.floor(Math.random() * (this.height - roomHeight - 1)) + 1;
+                    this.room = { x: roomX, y: roomY, width: roomWidth, height: roomHeight };
+                    for (let i = roomX; i < roomX + roomWidth; i++) for (let j = roomY; j < roomY + roomHeight; j++) map[j * MAP_SIZE + i] = 0;
+                }
+            }
+            getRoom() {
+                if (this.room) return this.room;
+                let l = this.leftChild ? this.leftChild.getRoom() : null;
+                let r = this.rightChild ? this.rightChild.getRoom() : null;
+                if (!l && !r) return null; if (!r) return l; if (!l) return r;
+                return Math.random() > 0.5 ? l : r;
+            }
+            createHall(l, r) {
+                if (!l || !r) return;
+                const p1 = { x: Math.floor(l.x + l.width / 2), y: Math.floor(l.y + l.height / 2) };
+                const p2 = { x: Math.floor(r.x + r.width / 2), y: Math.floor(r.y + r.height / 2) };
+                if (Math.random() > 0.5) {
+                    for (let x = Math.min(p1.x, p2.x); x <= Math.max(p1.x, p2.x); x++) map[p1.y * MAP_SIZE + x] = 0;
+                    for (let y = Math.min(p1.y, p2.y); y <= Math.max(p1.y, p2.y); y++) map[y * MAP_SIZE + p2.x] = 0;
+                } else {
+                    for (let y = Math.min(p1.y, p2.y); y <= Math.max(p1.y, p2.y); y++) map[y * MAP_SIZE + p1.x] = 0;
+                    for (let x = Math.min(p1.x, p2.x); x <= Math.max(p1.x, p2.x); x++) map[p2.y * MAP_SIZE + x] = 0;
+                }
+            }
+        }
+
+        function generateMap() {
+            gameState = 'playing';
+            player.ammo = 10;
+            player.health = 100;
+            player.kills = 0;
+            map = Array(MAP_SIZE * MAP_SIZE).fill(1);
+            enemies = [];
+            items = [];
+            const root = new Leaf(0, 0, MAP_SIZE, MAP_SIZE);
+            let leaves = [root];
+            let didSplit = true;
+            while (didSplit) {
+                didSplit = false; let newLeaves = [];
+                for (const l of leaves) {
+                    if (l.split()) { newLeaves.push(l.leftChild, l.rightChild); didSplit = true; } 
+                    else { newLeaves.push(l); }
+                }
+                leaves = newLeaves;
+            }
+            root.createRooms();
+            const playerRoom = placePlayer(root);
+            placeSprites(leaves, playerRoom);
+        }
+        
+        function placePlayer(root) {
+            const room = root.getRoom();
+            if (room) { player.x = room.x + room.width / 2; player.y = room.y + room.height / 2; }
+            return room;
+        }
+
+        function placeSprites(leaves, playerRoom) {
+            for (const leaf of leaves) {
+                if (leaf.room && leaf.room !== playerRoom) {
+                    const centerX = leaf.room.x + leaf.room.width / 2;
+                    const centerY = leaf.room.y + leaf.room.height / 2;
+                    if (Math.random() > 0.4) enemies.push(new Sprite(centerX, centerY, 'enemy'));
+                    if (Math.random() > 0.7) items.push(new Sprite(centerX + 1, centerY, 'ammo'));
+                    if (Math.random() > 0.8) items.push(new Sprite(centerX - 1, centerY, 'health'));
+                }
+            }
+        }
+
+        // --- Controles e Lógica ---
+        startScreen.addEventListener('click', async () => {
+            if (!audioStarted) {
+                await Tone.start();
+                Tone.Transport.start();
+                audioStarted = true;
+            }
+            startScreen.style.display = 'none';
+        });
+
+        muteBtn.addEventListener('click', () => {
+            Tone.Destination.mute = !Tone.Destination.mute;
+            muteBtn.textContent = Tone.Destination.mute ? '🔇' : '�';
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (keys[e.key.toLowerCase()] !== undefined) keys[e.key.toLowerCase()] = true;
+            if (e.key === ' ' && gameState === 'playing') { e.preventDefault(); shoot(); }
+        });
+        window.addEventListener('keyup', (e) => { if (keys[e.key.toLowerCase()] !== undefined) keys[e.key.toLowerCase()] = false; });
+        document.getElementById('generateMapBtn').addEventListener('click', generateMap);
+        
+        function shoot() {
+            if (player.ammo > 0) {
+                player.ammo--;
+                muzzleFlash = 3;
+                shootSynth.triggerAttackRelease("8n");
+                for (const enemy of enemies) {
+                    if (!enemy.isAlive) continue;
+                    const vecX = enemy.x - player.x, vecY = enemy.y - player.y;
+                    const dist = Math.sqrt(vecX * vecX + vecY * vecY);
+                    const angleToEnemy = Math.atan2(vecY, vecX);
+                    let angleDiff = player.angle - angleToEnemy;
+                    if (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
+                    if (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+                    if (Math.abs(angleDiff) < 0.1 && zBuffer[Math.floor(SCREEN_WIDTH/2)] > dist) {
+                        enemy.isAlive = false;
+                        player.kills++;
+                        enemyDeathSynth.triggerAttackRelease("0.1");
+                        break;
+                    }
+                }
+            }
+        }
+
+        function update() {
+            if (player.health <= 0) { gameState = 'gameOver'; }
+            if (playerHitCooldown > 0) playerHitCooldown--;
+            // Movimentação
+            const moveStep = player.speed; const turnStep = player.turnSpeed;
+            if (keys.a) player.angle -= turnStep; if (keys.d) player.angle += turnStep;
+            let moveX = 0; let moveY = 0;
+            if (keys.w) { moveX += Math.cos(player.angle) * moveStep; moveY += Math.sin(player.angle) * moveStep; }
+            if (keys.s) { moveX -= Math.cos(player.angle) * moveStep; moveY -= Math.sin(player.angle) * moveStep; }
+            if (keys.q) { moveX += Math.sin(player.angle) * moveStep; moveY -= Math.cos(player.angle) * moveStep; }
+            if (keys.e) { moveX -= Math.sin(player.angle) * moveStep; moveY += Math.cos(player.angle) * moveStep; }
+            const newX = player.x + moveX; const newY = player.y + moveY;
+            if (map[Math.floor(newY) * MAP_SIZE + Math.floor(newX)] === 0) { player.x = newX; player.y = newY; }
+            
+            // Atualiza sprites
+            enemies.forEach(e => e.update());
+            items.forEach(i => i.update());
+            enemies = enemies.filter(e => e.isAlive);
+            items = items.filter(i => i.isAlive);
+
+            // Atualiza HUD
+            ammoHud.textContent = `AMMO: ${player.ammo}`;
+            killsHud.textContent = `KILLS: ${player.kills}`;
+            if (player.health > 75) healthHud.textContent = '😁';
+            else if (player.health > 50) healthHud.textContent = '😊';
+            else if (player.health > 25) healthHud.textContent = '😐';
+            else if (player.health > 0) healthHud.textContent = '😣';
+            else healthHud.textContent = '😵';
+            if (muzzleFlash > 0) muzzleFlash--;
+        }
+
+        // --- Motor de Renderização ---
+        function render() {
+            ctx.fillStyle = "#6a7a8a"; ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT / 2);
+            ctx.fillStyle = "#3a3a3a"; ctx.fillRect(0, SCREEN_HEIGHT / 2, SCREEN_WIDTH, SCREEN_HEIGHT / 2);
+            
+            for (let i = 0; i < SCREEN_WIDTH; i++) {
+                const rayAngle = (player.angle - player.fov / 2) + (i / SCREEN_WIDTH) * player.fov;
+                let dist = 0, hit = false, boundary = false;
+                const eyeX = Math.cos(rayAngle), eyeY = Math.sin(rayAngle);
+                while (!hit && dist < 20) {
+                    dist += 0.1;
+                    const testX = Math.floor(player.x + eyeX * dist), testY = Math.floor(player.y + eyeY * dist);
+                    if (testX < 0 || testX >= MAP_SIZE || testY < 0 || testY >= MAP_SIZE) { hit = true; dist = 20; }
+                    else if (map[testY * MAP_SIZE + testX] === 1) {
+                        hit = true;
+                        let midX = testX + 0.5, midY = testY + 0.5;
+                        let pX = player.x + eyeX * dist, pY = player.y + eyeY * dist;
+                        let angle = Math.atan2((pY - midY), (pX - midX));
+                        if (angle >= -Math.PI * 0.25 && angle < Math.PI * 0.25) boundary = true;
+                        else if (angle >= Math.PI * 0.25 && angle < Math.PI * 0.75) boundary = false;
+                        else if (angle < -Math.PI * 0.25 && angle >= -Math.PI * 0.75) boundary = false;
+                        else boundary = true;
+                    }
+                }
+                const ca = player.angle - rayAngle;
+                dist *= Math.cos(ca);
+                zBuffer[i] = dist;
+                const lineH = (SCREEN_HEIGHT / dist);
+                const drawS = -lineH / 2 + SCREEN_HEIGHT / 2, drawE = lineH / 2 + SCREEN_HEIGHT / 2;
+                const shade = Math.max(0.2, 1 - dist / 15);
+                ctx.strokeStyle = boundary ? `rgb(${100*shade}, ${80*shade}, ${80*shade})` : `rgb(${140*shade}, ${120*shade}, ${120*shade})`;
+                ctx.beginPath(); ctx.moveTo(i, drawS); ctx.lineTo(i, drawE); ctx.stroke();
+            }
+
+            const allSprites = [...enemies, ...items];
+            allSprites.forEach(s => { s.dist = Math.sqrt((player.x - s.x) ** 2 + (player.y - s.y) ** 2); });
+            allSprites.sort((a, b) => b.dist - a.dist);
+
+            for (const sprite of allSprites) {
+                const vecX = sprite.x - player.x, vecY = sprite.y - player.y;
+                const spriteAngle = Math.atan2(vecY, vecX);
+                let angleDiff = player.angle - spriteAngle;
+                if (angleDiff < -Math.PI) angleDiff += 2 * Math.PI;
+                if (angleDiff > Math.PI) angleDiff -= 2 * Math.PI;
+                const inFov = Math.abs(angleDiff) < player.fov / 2;
+                if (inFov && sprite.dist > 0.5) {
+                    const sX = (SCREEN_WIDTH / 2) - Math.tan(angleDiff) * (SCREEN_WIDTH / 2) / Math.tan(player.fov / 2);
+                    const sH = SCREEN_HEIGHT / sprite.dist;
+                    const sW = sH;
+                    const sY = (SCREEN_HEIGHT / 2) - sH / 2;
+                    
+                    const startX = Math.floor(sX - sW / 2);
+                    const endX = Math.floor(sX + sW / 2);
+
+                    for (let x = startX; x < endX; x++) {
+                        if (x > 0 && x < SCREEN_WIDTH && zBuffer[x] > sprite.dist) {
+                            let emoji = '';
+                            if (sprite.type === 'enemy') emoji = '👾';
+                            else if (sprite.type === 'ammo') emoji = '🔫';
+                            else if (sprite.type === 'health') emoji = '💊';
+
+                            ctx.font = `${sH}px sans-serif`;
+                            ctx.textAlign = 'center';
+                            ctx.textBaseline = 'middle';
+                            
+                            const shade = Math.max(0.3, 1 - sprite.dist / 12);
+                            ctx.globalAlpha = shade;
+                            ctx.fillText(emoji, sX, sY + sH / 2);
+                            ctx.globalAlpha = 1.0;
+                            
+                            break;
+                        }
+                    }
+                }
+            }
+            
+            if (muzzleFlash > 0) {
+                ctx.fillStyle = 'rgba(255, 255, 0, 0.5)';
+                ctx.beginPath();
+                ctx.moveTo(SCREEN_WIDTH / 2 - 20, SCREEN_HEIGHT - 10);
+                ctx.lineTo(SCREEN_WIDTH / 2, SCREEN_HEIGHT - 80);
+                ctx.lineTo(SCREEN_WIDTH / 2 + 20, SCREEN_HEIGHT - 10);
+                ctx.closePath();
+                ctx.fill();
+            }
+        }
+
+        function renderGameOver() {
+            ctx.fillStyle = 'rgba(0, 0, 0, 0.75)';
+            ctx.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+            ctx.fillStyle = '#ff4136';
+            ctx.font = '80px VT323';
+            ctx.textAlign = 'center';
+            ctx.textBaseline = 'middle';
+            ctx.fillText('GAME OVER', SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 - 40);
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '24px VT323';
+            ctx.fillText("Pressione 'Gerar Novo Mapa' para recomeçar", SCREEN_WIDTH / 2, SCREEN_HEIGHT / 2 + 40);
+        }
+
+        // --- Loop Principal ---
+        function gameLoop() {
+            if (gameState === 'playing') {
+                update();
+                render();
+            } else if (gameState === 'gameOver') {
+                renderGameOver();
+            }
+            requestAnimationFrame(gameLoop);
+        }
+
+        // --- Inicialização ---
+        generateMap();
+        gameLoop();
+    </script>
+</body>
+</html>
+�
